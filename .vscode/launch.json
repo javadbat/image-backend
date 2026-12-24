@@ -1,0 +1,40 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Backend (uvicorn, reload)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": ["app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"],
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "WS client",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/client/ws_client.py",
+      "args": ["ping", "stats", "--listen", "10"],
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "REST client",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/client/rest_client.py",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "pytest",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": ["-q"],
+      "console": "integratedTerminal",
+      "justMyCode": true
+    }
+  ]
+}

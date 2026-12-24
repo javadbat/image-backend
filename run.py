@@ -1,0 +1,8 @@
+"""Convenience launcher: ``python run.py`` starts the server with reload."""
+
+import uvicorn
+
+from app import config
+
+if __name__ == "__main__":
+    uvicorn.run("app.main:app", host=config.HOST, port=config.PORT, reload=True)
