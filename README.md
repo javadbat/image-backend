@@ -1,19 +1,23 @@
 # Video Frame Streaming Backend
 
 A Python (FastAPI + aiortc) backend that receives video over **WebRTC** and uses a
-**WebSocket** as the 2-way control/data channel. CORS is disabled.
+**WebSocket** only for signaling, control and results — it never carries video.
+CORS is disabled.
 
 ## What it does
 
-Two stream points, both signaled over the same WebSocket (`/ws`):
+Two stream points, both carried over **WebRTC** and negotiated over the same
+WebSocket (`/ws`):
 
 | Stream point | Role | Client → server | Server does |
 |---|---|---|---|
-| 1 — record | `record` | raw webcam stream | decode → **save to `recordings/*.mp4`** |
-| 2 — process | `process` | only *selective* frames (client filters `VideoFrame`s) | decode → **dominant color** → push `frame_processed` over WS |
+| 1 — record | `record` | raw webcam stream (WebRTC) | decode → **save to `recordings/*.mp4`** |
+| 2 — process | `process` | only *selective* frames via WebRTC (client filters `VideoFrame`s) | decode → **dominant color** → push `frame_processed` over WS |
 
-The WebSocket is genuinely 2-way: health checks (`ping`/`pong`), recording control,
-and a per-frame response (`frame_processed` with the dominant color).
+The WebSocket is genuinely 2-way, but it only carries **signaling + control +
+results** (health checks `ping`/`pong`, recording control, and the per-frame
+`frame_processed` feedback). **Video frames always travel over WebRTC (SRTP/UDP),
+never over the WebSocket.**
 
 > **Connecting your own TS client?** See [docs/protocol.md](docs/protocol.md).
 
@@ -30,6 +34,11 @@ and a per-frame response (`frame_processed` with the dominant color).
  │ REST GET/POST ───────────┼─────────────────────►│ /health, /sample                │
  └──────────────────────────┘                     └──────────────────────────────────┘
 ```
+
+ **Transport split (important):**
+ - **Video frames** → WebRTC only (RTP/SRTP over UDP, direct browser ↔ backend).
+ - **WebSocket** → only SDP offers/answers, ICE, recording control, and result
+   messages (`frame_processed`). No frame data.
 
 ## Requirements
 
@@ -101,7 +110,8 @@ The browser does the WebRTC work. Minimal JS (full guide in
    `{"type":"offer","role":"process","sdp":…}` for your filtered track
    (`MediaStreamTrackGenerator`).
 3. Exchange `ice` messages until connected.
-4. Send `{"action":"record_start"}` → the server writes `recordings/*.mp4`.
+4. Wait for `{"type":"record_ready"}` — then send `{"action":"record_start"}` →
+   the server writes `recordings/*.mp4`.
 5. Watch `{"type":"frame_processed","frame_id":…,"dominant_color":[…],…}` messages
    arrive for every selective frame you enqueue.
 6. Send `{"action":"record_stop"}` (or just disconnect) → the server finalizes and

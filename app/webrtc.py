@@ -48,6 +48,7 @@ class StreamSession:
         self.websocket = websocket
         self.pcs: dict[str, RTCPeerConnection] = {}  # role -> peer connection
         self.recording = False                       # record_start was issued
+        self.record_ready = False                    # record stream is actually flowing
         self.recorder = None                         # Recorder (created lazily)
         self.recorder_path = None
         self.recording_started_at = None
@@ -222,6 +223,14 @@ async def _start_recording(session: StreamSession) -> None:
     if session.recording:
         await manager.send_json(session.websocket, {"type": "error", "detail": "already recording"})
         return
+    if not session.record_ready:
+        # The SDP handshake may be done, but no frame has arrived yet. The client
+        # must wait for the "record_ready" message before calling record_start.
+        await manager.send_json(
+            session.websocket,
+            {"type": "error", "detail": "record stream not ready yet; wait for 'record_ready'"},
+        )
+        return
 
     config.RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
     session.recorder_path = config.RECORDINGS_DIR / f"recording_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
@@ -260,6 +269,12 @@ async def _record_loop(session: StreamSession, track) -> None:
             frame = await track.recv()
             if frame is None:
                 break
+            if not session.record_ready:
+                # First decoded frame = the media path is truly established.
+                # Tell the client it is now safe to call record_start.
+                session.record_ready = True
+                await manager.send_json(session.websocket, {"type": "record_ready", "ts": time.time()})
+                logger.info("record stream ready")
             if not session.recording:
                 continue  # discard frames while not recording
             if session.recorder is None:

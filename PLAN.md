@@ -7,7 +7,7 @@
 
 ## 1. Requirements (revised, agreed)
 
-1. **WebSocket** is the *data / control* channel — it is **2-way**, but it does **not**
+1. **WebSocket** is the *signaling / control / feedback* channel — it is **2-way**, but it does **not**
    carry video frames.
 2. **Two stream points**, both carried over **WebRTC** (server side: `aiortc`):
    - **Stream point 1 — record:** stream webcam/camera **directly** to the server
@@ -85,7 +85,7 @@ safe bets). We verify in the implementation step and pin accordingly.
 
 ## 4. Communication channels
 
-### 4.1 WebSocket `/ws` — control & data (2-way)
+### 4.1 WebSocket `/ws` — signaling, control & feedback (2-way)
 
 Used for (a) WebRTC signaling for both roles, (b) health checks, (c) recording
 control, (d) per-frame feedback.
@@ -108,8 +108,8 @@ control, (d) per-frame feedback.
 |---|---|---|
 | `pong` | `{"ts": ...}` | health response |
 | `stats` | `{"frame_count":..., "recorded_frames":..., "last_dominant_color":..., "uptime":...}` | counters |
-| `answer` | `{"type":"answer","role":"...","sdp":"..."}` | WebRTC answer |
-| `ice` | `{"type":"ice","role":"...","candidate":"...","sdpMid":"...","sdpMLineIndex":0}` | server ICE candidate |
+| `answer` | `{"type":"answer","role":"...","sdp":"..."}` | WebRTC answer (contains all server ICE candidates) |
+| `record_ready` | `{"type":"record_ready","ts":...}` | record stream is flowing — safe to `record_start` |
 | `recording_started` | `{"path":"...","started_at":...}` | recording began |
 | `recording_stopped` | `{"path":"...","frames":...,"duration_s":...}` | recording finalized |
 | `frame_processed` | `{"type":"frame_processed","frame_id":...,"dominant_color":[r,g,b],"ts":...}` | **the per-frame response** |

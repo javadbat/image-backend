@@ -8,13 +8,20 @@ protocol and the two WebRTC stream points.
 
 | Endpoint | Protocol | Purpose |
 |---|---|---|
-| `/ws` | WebSocket | signaling + control + per-frame feedback |
+| `/ws` | WebSocket | signaling + control + per-frame feedback (no video) |
 | `/health` | HTTP GET | health/status |
 | `/sample` | HTTP POST | sample echo |
 
-- The WebSocket is the **control/data channel** — it does **not** carry video.
-- Video travels over **WebRTC** (two roles, below).
-- CORS is disabled, so browser clients may connect from any origin.
+**Transport split — read this first:**
+
+- **Video frames** travel only over **WebRTC** (RTP/SRTP over UDP, direct
+  browser ↔ backend). They never touch the WebSocket.
+- **WebSocket** carries only the *metadata*: SDP offers/answers, ICE candidates,
+  recording control (`record_start`/`record_stop`), health checks, and result
+  messages such as `frame_processed`. The word "data" in this doc always means
+  JSON control/feedback messages, **never** frame bytes.
+
+CORS is disabled, so browser clients may connect from any origin.
 
 ## 2. WebSocket protocol
 
@@ -39,6 +46,7 @@ Connect to `ws://<host>:8000/ws`.
 | `pong` | `{"type":"pong","ts":...}` | health response |
 | `stats` | `{"type":"stats","processed_frames":...,"recorded_frames":...,"last_dominant_color":...}` | counters |
 | `answer` | `{"type":"answer","role":"record","sdp":"..."}` | SDP answer (contains all server ICE candidates) |
+| `record_ready` | `{"type":"record_ready","ts":...}` | **the record stream is flowing — now safe to send `record_start`** |
 | `recording_started` | `{"type":"recording_started","path":"recordings/....mp4","started_at":...}` | recording began |
 | `recording_stopped` | `{"type":"recording_stopped","path":"...","frames":...,"duration_s":...}` | recording finalized |
 | `frame_processed` | `{"type":"frame_processed","frame_id":12,"dominant_color":[210,80,15],"ts":...}` | **result for one processed frame** |
@@ -53,7 +61,9 @@ you send over the `process` stream and carries that frame's dominant color.
 
 ## 3. Stream point 1 — `role: "record"` (save the camera)
 
-Send the raw camera stream; the server saves it to `recordings/*.mp4`.
+The raw camera stream is sent **over WebRTC**; the server decodes and saves it to
+`recordings/*.mp4`. The WebSocket below only exchanges the SDP offer/answer and ICE
+— the media itself goes peer-to-peer over UDP.
 
 ```ts
 const ws = new WebSocket("ws://localhost:8000/ws");
@@ -84,6 +94,10 @@ ws.onmessage = async (ev) => {
     await pc.setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: msg.sdp }));
   } else if (msg.type === "ice" && msg.role === "record") {
     await pc.addIceCandidate({ candidate: msg.candidate, sdpMid: msg.sdpMid, sdpMLineIndex: msg.sdpMLineIndex });
+  } else if (msg.type === "record_ready") {
+    // The server's first decoded frame arrived: the media path is established.
+    // ONLY NOW is it safe to start recording.
+    ws.send(JSON.stringify({ action: "record_start" }));
   } else if (msg.type === "recording_started") {
     console.log("recording ->", msg.path);
   } else if (msg.type === "recording_stopped") {
@@ -91,10 +105,8 @@ ws.onmessage = async (ev) => {
   }
 };
 
-// Start / stop saving:
-ws.send(JSON.stringify({ action: "record_start" }));
-// ...
-ws.send(JSON.stringify({ action: "record_stop" }));
+// Stop saving whenever you're done:
+// ws.send(JSON.stringify({ action: "record_stop" }));
 // If you just close the WebSocket (or the PC dies), the server auto-finalizes
 // and saves the file so it is never truncated.
 ```
@@ -102,7 +114,8 @@ ws.send(JSON.stringify({ action: "record_stop" }));
 ## 4. Stream point 2 — `role: "process"` (send selective frames)
 
 Your client gets `VideoFrame`s (WebCodecs), filters them, and sends **only the
-selected** ones. Use a `MediaStreamTrackGenerator` as the source track.
+selected** ones over **WebRTC** using a `MediaStreamTrackGenerator` as the source
+track (the frames travel as RTP media, not over the WebSocket).
 
 ```ts
 const pc = new RTCPeerConnection();
@@ -158,8 +171,10 @@ function onFrame(frame: VideoFrame) {
    SDP, so you won't receive `ice` messages from the server.
 4. The `candidate` field is the full browser string (`"candidate:... <typ host>"`),
    i.e. exactly `ev.candidate.candidate`.
-5. `record_start` before sending a `record` offer returns an `error` — negotiate
-   the stream first.
+5. **Wait for `record_ready` before `record_start`.** `record_start` before the
+   `record` offer exists, or before the first frame arrives, returns an `error`
+   (`"no 'record' stream…"` / `"record stream not ready yet; wait for 'record_ready'"`).
+   `record_ready` is the server's signal that media is actually flowing.
 6. If you close the WebSocket, the server closes both peer connections and
    finalizes any recording in progress.
 
