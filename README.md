@@ -12,7 +12,7 @@ WebSocket (`/ws`):
 | Stream point | Role | Client → server | Server does |
 |---|---|---|---|
 | 1 — record | `record` | raw webcam stream (WebRTC) | decode → **save to `recordings/*.mp4`** |
-| 2 — process | `process` | only *selective* frames via WebRTC (client filters `VideoFrame`s) | decode → **dominant color** → push `frame_processed` over WS |
+| 2 — process | `process` | only *selective* frames via WebRTC (client filters `VideoFrame`s) | decode → **dominant color** + **save JPEG to `frames/`** → push `frame_processed` over WS |
 
 The WebSocket is genuinely 2-way, but it only carries **signaling + control +
 results** (health checks `ping`/`pong`, recording control, and the per-frame
@@ -28,7 +28,7 @@ never over the WebSocket.**
  ┌──────────────────────────┐                     ┌──────────────────────────────────┐
  │ getUserMedia ──► PC#1 ───┼── WebRTC (record) ─►│ decode → SAVE recordings/*.mp4   │
  │ VideoFrame filter        │                     │                                  │
- │   ──► generator ──► PC#2 ┼── WebRTC (process) ─►│ decode → dominant color          │
+ │   ──► generator ──► PC#2 ┼── WebRTC (process) ─►│ decode → dominant color + save JPEG│
  │                          │                     │                                  │
  │ WebSocket (signaling) ───┼─────────────────────►│ /ws  (2-way: ping/pong, results)│
  │ REST GET/POST ───────────┼─────────────────────►│ /health, /sample                │
@@ -127,6 +127,8 @@ The browser does the WebRTC work. Minimal JS (full guide in
 - **Logging:** server logs each `record`/`process` track attach/detach.
 - **Recording output:** inspect `recordings/*.mp4` after a session — the file is
   finalized (valid trailer) even if the client disconnects abruptly.
+- **Processed frames:** every selective frame is also saved as a JPEG in
+  `frames/frame_<id>.jpg` (the `frame_processed` reply reports `saved_path`).
 
 ## Configuration
 
@@ -139,6 +141,8 @@ variables:
 | `RECORDINGS_DIR` | `recordings` | where MP4 files are saved |
 | `RECORD_FPS` | `30` | assumed frame rate for the MP4 |
 | `RECORD_CODEC` | *(auto)* | preferred codec (`libx264`/`h264`/`mpeg4` fallback) |
+| `FRAMES_DIR` | `frames` | where processed-frame JPEGs are saved |
+| `FRAME_IMAGE_QUALITY` | `90` | JPEG quality for saved frames (1–100) |
 | `STUN_URL` | *(empty = off)* | STUN server for ICE (set it for clients behind NAT) |
 
 ## Project layout
@@ -152,6 +156,7 @@ app/
   ws_manager.py  WebSocket registry + send helper
   webrtc.py      aiortc peer connections + track handling
   recorder.py    MP4 recording (PyAV) with auto-finalize
+  frame_saver.py save processed frames as JPEG images
 client/
   ws_client.py   manual WebSocket control client
   rest_client.py sample REST client (GET + POST)

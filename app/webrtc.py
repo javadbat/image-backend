@@ -27,7 +27,8 @@ from aiortc.sdp import candidate_from_sdp
 from fastapi import WebSocket, WebSocketDisconnect
 
 from . import config
-from .color import dominant_color_from_video_frame
+from .color import dominant_color_from_ndarray
+from .frame_saver import save_frame_image
 from .frame_store import frame_store
 from .recorder import create_recorder
 from .ws_manager import manager
@@ -140,6 +141,9 @@ def _get_or_create_peer_connection(session: StreamSession, role: str) -> RTCPeer
 
     @pc.on("track")
     async def on_track(track):
+        # Log so "track attached" is visible in the server console even if the
+        # processing loop below exits immediately on an error.
+        logger.info("track attached (role=%s, kind=%s)", role, track.kind)
         if role == "record":
             await _record_loop(session, track)
         else:
@@ -147,6 +151,12 @@ def _get_or_create_peer_connection(session: StreamSession, role: str) -> RTCPeer
 
     @pc.on("connectionstatechange")
     async def on_connection_state_change():
+        # Log state transitions so media-phase failures are visible in the
+        # server console ("connected" means ICE + DTLS both completed).
+        logger.info(
+            "connection state (role=%s): %s (ice=%s)",
+            role, pc.connectionState, pc.iceConnectionState,
+        )
         # Auto-finalize recording when the media connection goes away.
         if role == "record" and pc.connectionState in ("failed", "closed"):
             await _stop_recording(session, notify=False)
@@ -293,17 +303,25 @@ async def _record_loop(session: StreamSession, track) -> None:
 async def _process_loop(session: StreamSession, track) -> None:
     """Decode selective frames and push their dominant color to the client."""
     logger.info("process track attached")
+    frames_received = 0
     try:
         while True:
             frame = await track.recv()
             if frame is None:
                 break
-            color = dominant_color_from_video_frame(frame)
+            frames_received += 1
+            if frames_received == 1:
+                logger.info("process first frame received: %sx%s", frame.width, frame.height)
+            # Decode once, then compute the color AND save the frame image.
+            rgb = frame.to_ndarray(format="rgb24")
+            color = dominant_color_from_ndarray(rgb)
             frame_id = frame_store.on_frame_processed(color)
+            saved_path = save_frame_image(rgb, frame_id)
             await manager.send_json(session.websocket, {
                 "type": "frame_processed",
                 "frame_id": frame_id,
                 "dominant_color": color,
+                "saved_path": str(saved_path),
                 "ts": time.time(),
             })
     except Exception as exc:

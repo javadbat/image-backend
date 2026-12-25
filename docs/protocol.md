@@ -23,6 +23,11 @@ protocol and the two WebRTC stream points.
 
 CORS is disabled, so browser clients may connect from any origin.
 
+> **The two roles are independent.** `record_start` / `record_stop` control only
+> the `record` role (saving the camera to MP4). The `process` role has **no**
+> start/stop — the server replies `frame_processed` for **every** selective frame
+> it receives on the `process` track, regardless of whether recording is active.
+
 ## 2. WebSocket protocol
 
 Connect to `ws://<host>:8000/ws`.
@@ -49,7 +54,7 @@ Connect to `ws://<host>:8000/ws`.
 | `record_ready` | `{"type":"record_ready","ts":...}` | **the record stream is flowing — now safe to send `record_start`** |
 | `recording_started` | `{"type":"recording_started","path":"recordings/....mp4","started_at":...}` | recording began |
 | `recording_stopped` | `{"type":"recording_stopped","path":"...","frames":...,"duration_s":...}` | recording finalized |
-| `frame_processed` | `{"type":"frame_processed","frame_id":12,"dominant_color":[210,80,15],"ts":...}` | **result for one processed frame** |
+| `frame_processed` | `{"type":"frame_processed","frame_id":12,"dominant_color":[210,80,15],"saved_path":"frames/frame_000012.jpg","ts":...}` | **result for one processed frame** |
 | `error` | `{"type":"error","detail":"..."}` | protocol error |
 
 > The server uses **non-trickle ICE**: all of its candidates are already embedded
@@ -57,7 +62,9 @@ Connect to `ws://<host>:8000/ws`.
 
 `frame_processed` is the **2-way proof**: it is emitted for every selective frame
 you send over the `process` stream and carries that frame's dominant color.
-`frame_id` is a per-connection counter you can use to correlate.
+`frame_id` is a per-connection counter you can use to correlate, and
+`saved_path` is the JPEG file where the server also saved that frame
+(`frames/frame_<id>.jpg`).
 
 ## 3. Stream point 1 — `role: "record"` (save the camera)
 
@@ -143,7 +150,7 @@ ws.send(JSON.stringify({ type: "offer", role: "process", sdp: offer.sdp }));
 ws.onmessage = (ev) => {
   const msg = JSON.parse(ev.data);
   if (msg.type === "frame_processed") {
-    console.log("frame", msg.frame_id, "dominant color", msg.dominant_color);
+    console.log("frame", msg.frame_id, "dominant color", msg.dominant_color, "saved", msg.saved_path);
   }
 };
 

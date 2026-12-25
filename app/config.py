@@ -27,6 +27,12 @@ RECORDINGS_DIR = Path(os.environ.get("RECORDINGS_DIR", "recordings"))
 # in this demo, so we use a fixed rate).
 RECORD_FPS = int(os.environ.get("RECORD_FPS", "30"))
 
+# --- Processed frames --------------------------------------------------------
+# Every selective frame sent over the 'process' role is also saved here as a
+# JPEG image (stream point 2), in addition to its dominant-color reply.
+FRAMES_DIR = Path(os.environ.get("FRAMES_DIR", "frames"))
+FRAME_IMAGE_QUALITY = int(os.environ.get("FRAME_IMAGE_QUALITY", "90"))
+
 # --- Dominant color ----------------------------------------------------------
 # Frames are downscaled to this size before building the color histogram, so
 # the computation stays cheap even for high-resolution webcams.
